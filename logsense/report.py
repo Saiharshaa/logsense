@@ -44,11 +44,12 @@ def build(res: Path) -> str:
                 if len(part) == len(ids):
                     cost = sum(r.get("cost", 0.0) for r in part)
                     out.append(_row(other, evaluate.summarize(part, sessions, cost)))
-        cats = sorted({c for m in summaries.values() for c in m["recall_by_category"]})
+        counts = next(iter(summaries.values()))["recall_by_category"] if summaries else {}
+        cats = sorted((c for c, (_, n) in counts.items() if n >= 20), key=lambda c: -counts[c][1])
         if cats:
             out += [
                 "",
-                "### Recall by failure type (full test split)",
+                "### Recall by failure type (types with >= 20 test sessions)",
                 "",
                 "| Method | "
                 + " | ".join(f"{c} (n={next(iter(summaries.values()))['recall_by_category'][c][1]})" for c in cats)
