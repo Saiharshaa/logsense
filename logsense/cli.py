@@ -51,11 +51,11 @@ def cmd_prepare(a):
 def cmd_classical(a):
     tr, te = load_split(a.system)
     f = classical.Featurizer(a.system).fit(tr)
-    Xtr, Xte = f.transform(tr), f.transform(te)
+    Xtr, Xte = f.transform_all(te)
     ytr = np.array([s.label for s in tr])
     print(
-        f"{f.templates()} templates from the training split; unknown-template rate in test "
-        f"{(Xte[:, -1] > 0).mean():.1%} of sessions"
+        f"{f.n_train_templates} templates after the training period, {f.templates()} after test; "
+        f"{f.new_template_rate:.1%} of test sessions contain a template first seen in the test period"
     )
     runs = {
         "pca": classical.pca_scores(Xtr, Xte),
@@ -73,7 +73,7 @@ def cmd_classical(a):
                 {"id": s.id, "label": s.label, "score": float(x), "pred": int(x >= t)}
                 for s, x in zip(te, ste, strict=True)
             ]
-            evaluate.write_preds(RES / "pred" / a.system / f"{name} | {mode}.jsonl", rows)
+            evaluate.write_preds(RES / "pred" / a.system / f"{name} · {mode}.jsonl", rows)
     # keep the Isolation Forest test scores for the hybrid step
     np.save(RES / "pred" / a.system / "iforest_test_scores.npy", runs["iforest"][1])
     print("classical done")

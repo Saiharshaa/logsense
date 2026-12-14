@@ -1,13 +1,15 @@
 """Classical baselines: Drain3 templates -> event-count vectors -> PCA / Isolation Forest / logistic regression.
 
-Templates are mined on the *training* sessions only; test lines that match no known template count as UNKNOWN
-(a new template is itself a signal, and fitting on test text would leak).
+Templates are mined online (as Drain runs in production): the parser sees the training period, then keeps
+learning on the test period as lines arrive. No labels are involved, so this doesn't leak; templates that first
+appear in the test period carry zero weight in any model fitted on the training period.
 """
 
 import re
 
 import numpy as np
 from drain3 import TemplateMiner
+from drain3.masking import MaskingInstruction
 from drain3.template_miner_config import TemplateMinerConfig
 from sklearn.decomposition import PCA
 from sklearn.ensemble import IsolationForest
@@ -20,6 +22,16 @@ HEADERS = {
 }
 
 
+MASKS = [
+    (r"blk_-?\d+", "BLK"),
+    (r"R\d\d-M\d-[\w:-]+", "NODE"),  # BGL node/location ids like R02-M1-N0-C:J12-U11
+    (r"(\d{1,3}\.){3}\d{1,3}(:\d+)?", "IP"),
+    (r"0x[0-9a-fA-F]+|\b[0-9a-fA-F]{8,}\b", "HEX"),
+    (r"(/[\w.-]+)+", "PATH"),
+    (r"(?<![\w])[-+]?\d+(\.\d+)?(?![\w])", "NUM"),
+]
+
+
 def message(system: str, line: str) -> str:
     return HEADERS[system].sub("", line, count=1)
 
@@ -30,23 +42,37 @@ class Featurizer:
         cfg = TemplateMinerConfig()
         cfg.drain_sim_th = 0.5
         cfg.drain_depth = 4
-        cfg.masking = []
+        # Mask variable tokens so one message type = one template (the standard Loghub/Drain setup).
+        cfg.masking_instructions = [MaskingInstruction(p, m) for p, m in MASKS]
+        cfg.parametrize_numeric_tokens = True
         self.miner = TemplateMiner(config=cfg)
         self.vocab: dict[int, int] = {}
 
     def fit(self, sessions):
-        for s in sessions:
-            for line in s.lines:
-                self.miner.add_log_message(message(self.system, line))
-        self.vocab = {c.cluster_id: i for i, c in enumerate(self.miner.drain.clusters)}
+        self.train_ids = [self._ingest(s) for s in sessions]
+        self.n_train_templates = len(self.miner.drain.clusters)
         return self
 
-    def transform(self, sessions) -> np.ndarray:
-        X = np.zeros((len(sessions), len(self.vocab) + 1), dtype=np.float32)  # last column = UNKNOWN
-        for r, s in enumerate(sessions):
-            for line in s.lines:
-                c = self.miner.match(message(self.system, line))
-                X[r, self.vocab.get(c.cluster_id, len(self.vocab)) if c else len(self.vocab)] += 1
+    def _ingest(self, s):
+        """Online Drain, as deployed: every line updates the template tree (no labels involved)."""
+        return [self.miner.add_log_message(message(self.system, line))["cluster_id"] for line in s.lines]
+
+    def transform_all(self, test_sessions):
+        """Feed the test period through the same online parser, then vectorise both splits over all templates.
+        Templates first seen in the test period are zero in every training row: models can't use them, but
+        new_template_rate reports how much the log changed."""
+        test_ids = [self._ingest(s) for s in test_sessions]
+        self.vocab = {c.cluster_id: i for i, c in enumerate(self.miner.drain.clusters)}
+        vec = lambda ids_list: self._vectors(ids_list)
+        known = {c for ids in self.train_ids for c in ids}
+        self.new_template_rate = sum(any(c not in known for c in ids) for ids in test_ids) / max(1, len(test_ids))
+        return vec(self.train_ids), vec(test_ids)
+
+    def _vectors(self, ids_list):
+        X = np.zeros((len(ids_list), len(self.vocab)), dtype=np.float32)
+        for r, ids in enumerate(ids_list):
+            for c in ids:
+                X[r, self.vocab[c]] += 1
         return X
 
     def templates(self) -> int:
