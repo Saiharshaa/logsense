@@ -1,4 +1,5 @@
 """Headline chart: F1 per method on each dataset, plus cost per million log lines."""
+
 from pathlib import Path
 
 import matplotlib
@@ -17,8 +18,11 @@ ROWS = [  # (label, file stem, colour)
     ("Haiku, calibrated threshold", "LLM claude-haiku-5-5 zero-shot · threshold calibrated on 1k train", "#1f4e79"),
     ("Haiku + IForest top-5% filter", "LLM hybrid iforest-top5% + claude-haiku-5-5", "#c55a11"),
 ]
-ENS = {"HDFS": "ENSEMBLE LLM claude-haiku-5-5 zero-shot OR iforest · unsupervised (top 1%)",
-       "BGL": "ENSEMBLE LLM claude-haiku-5-5 zero-shot · threshold calibrated on 1k train OR iforest · unsupervised (top 1%)"}
+ENS = {
+    "HDFS": "ENSEMBLE LLM claude-haiku-5-5 zero-shot OR iforest · unsupervised (top 1%)",
+    "BGL": "ENSEMBLE LLM claude-haiku-5-5 zero-shot · threshold calibrated on 1k train"
+    " OR iforest · unsupervised (top 1%)",
+}
 
 fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharex=True)
 for ax, system in zip(axes, ("HDFS", "BGL"), strict=True):
@@ -30,7 +34,9 @@ for ax, system in zip(axes, ("HDFS", "BGL"), strict=True):
         p = Path("results/pred") / system / f"{stem}.jsonl"
         if p.exists():
             m = evaluate.summarize(evaluate.read_preds(p), sess)
-            names.append(label); f1s.append(m["f1"]); cols.append(c)
+            names.append(label)
+            f1s.append(m["f1"])
+            cols.append(c)
     ax.barh(names[::-1], f1s[::-1], color=cols[::-1])
     for y, v in enumerate(f1s[::-1]):
         ax.text(v + 0.01, y, f"{v:.2f}", va="center", fontsize=8)
