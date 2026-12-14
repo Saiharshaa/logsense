@@ -9,6 +9,8 @@ import anthropic
 
 PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.00, 10.00), "claude-opus-5-5": (4.00, 20.00)}
 MAX_LINES = 80
+# How to switch thinking off differs by model: Sonnet 5.5 rejects {"type": "disabled"} and takes "between_tools".
+THINKING_OFF = {"claude-sonnet-5-5": {"type": "between_tools"}}
 
 SCHEMA = {
     "type": "object",
@@ -71,7 +73,7 @@ def params(s, model: str, shots=None) -> dict:
         "model": model,
         "max_tokens": 1024,
         "system": system_blocks(s.system, shots),
-        "thinking": {"type": "disabled"},
+        "thinking": THINKING_OFF.get(model, {"type": "disabled"}),
         "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
         "messages": [{"role": "user", "content": f"Session {s.id}:\n{render(s)}"}],
     }

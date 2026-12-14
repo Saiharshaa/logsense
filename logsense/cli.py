@@ -81,13 +81,18 @@ def cmd_classical(a):
 
 def cmd_llm(a):
     tr, te = load_split(a.system)
-    te = subset(te, a.subset)
+    te = subset(tr, a.subset) if a.split == "train" else subset(te, a.subset)
     shots = None
     if a.variant == "few":
-        rng = random.Random(0)
-        short = lambda lab: [s for s in tr if s.label == lab and len(s.lines) <= 25]
-        shots = rng.sample(short(0), 2) + rng.sample(short(1), 2)
+        # 2 normal + 2 anomalous examples from the training period: the shortest once rendered (cheap to cache)
+        by_len = sorted(tr, key=lambda s: len(llm.render(s)))
+        shots = [s for s in by_len if s.label == 0][:2] + [s for s in by_len if s.label == 1][:2]
     tag = f"{a.model} {a.variant}-shot" + (f" (subset {a.subset})" if a.subset else "")
+    if a.split == "train":
+        tag = f"TRAIN {tag}"
+        out = llm.run_batch(te, a.model, RES / "llm" / a.system / f"{tag}.jsonl", shots)
+        print(f"{tag}: calibration run written to {out}")
+        return
     out = llm.run_batch(te, a.model, RES / "llm" / a.system / f"{tag}.jsonl", shots)
     write_llm_preds(a.system, tag, out)
 
@@ -110,6 +115,24 @@ def write_llm_preds(system, tag, out):
     print(
         f"{tag}: {len(rows)} sessions, US${sum(r['cost'] for r in rows):.2f}, {sum(r['failed'] for r in rows)} unparsed"
     )
+
+
+def cmd_calibrate(a):
+    """Pick the confidence threshold that maximises F1 on a labelled sample of the *training* period, then apply
+    it to the test-period predictions. Same rule the classical 'best-F1 threshold' rows use."""
+    import numpy as np
+
+    from .classical import threshold_best_f1
+
+    cal = [json.loads(l) for l in (RES / "llm" / a.system / f"TRAIN {a.tag} (subset 1000).jsonl").open()]
+    sc = np.array([(r["verdict"] or {"confidence": 0})["confidence"] for r in cal])
+    y = np.array([r["label"] for r in cal])
+    t = threshold_best_f1(sc, y)
+    rows = evaluate.read_preds(RES / "pred" / a.system / f"LLM {a.tag}.jsonl")
+    for r in rows:
+        r["pred"] = int(r["score"] >= t)
+    evaluate.write_preds(RES / "pred" / a.system / f"LLM {a.tag} · threshold calibrated on 1k train.jsonl", rows)
+    print(f"{a.system} {a.tag}: threshold {t:.2f} from {len(cal)} training sessions ({int(y.sum())} anomalous)")
 
 
 def cmd_hybrid(a):
@@ -154,6 +177,10 @@ def main():
     p.add_argument("--model", default="claude-haiku-5-5")
     p.add_argument("--variant", choices=["zero", "few"], default="zero")
     p.add_argument("--subset", type=int, default=0)
+    p.add_argument("--split", choices=["test", "train"], default="test")
+    p = sp.add_parser("calibrate")
+    p.add_argument("--system", choices=["HDFS", "BGL"], required=True)
+    p.add_argument("--tag", required=True, help="e.g. 'claude-haiku-5-5 zero-shot'")
     p = sp.add_parser("hybrid")
     p.add_argument("--system", choices=["HDFS", "BGL"], required=True)
     p.add_argument("--model", default="claude-haiku-5-5")
