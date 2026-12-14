@@ -135,6 +135,25 @@ def cmd_calibrate(a):
     print(f"{a.system} {a.tag}: threshold {t:.2f} from {len(cal)} training sessions ({int(y.sum())} anomalous)")
 
 
+def cmd_ensemble(a):
+    """Flag a session if EITHER detector flags it. Both inputs are label-free, so the ensemble is too."""
+    d = RES / "pred" / a.system
+    A = {r["id"]: r for r in evaluate.read_preds(d / f"{a.a}.jsonl")}
+    B = {r["id"]: r for r in evaluate.read_preds(d / f"{a.b}.jsonl")}
+    rows = [
+        {
+            "id": i,
+            "label": r["label"],
+            "score": max(r["score"], B[i]["score"]),
+            "pred": int(r["pred"] or B[i]["pred"]),
+            "cost": r.get("cost", 0.0) + B[i].get("cost", 0.0),
+        }
+        for i, r in A.items()
+    ]
+    evaluate.write_preds(d / f"ENSEMBLE {a.a} OR {a.b}.jsonl", rows)
+    print(f"{a.system}: ensemble written ({sum(r['pred'] for r in rows)} flagged)")
+
+
 def cmd_hybrid(a):
     """Isolation Forest (unsupervised) flags the top fraction; Claude confirms (and explains) only those."""
     _, te = load_split(a.system)
@@ -181,6 +200,10 @@ def main():
     p = sp.add_parser("calibrate")
     p.add_argument("--system", choices=["HDFS", "BGL"], required=True)
     p.add_argument("--tag", required=True, help="e.g. 'claude-haiku-5-5 zero-shot'")
+    p = sp.add_parser("ensemble")
+    p.add_argument("--system", choices=["HDFS", "BGL"], required=True)
+    p.add_argument("--a", required=True)
+    p.add_argument("--b", required=True)
     p = sp.add_parser("hybrid")
     p.add_argument("--system", choices=["HDFS", "BGL"], required=True)
     p.add_argument("--model", default="claude-haiku-5-5")
@@ -192,6 +215,8 @@ def main():
         "classical": cmd_classical,
         "llm": cmd_llm,
         "hybrid": cmd_hybrid,
+        "calibrate": cmd_calibrate,
+        "ensemble": cmd_ensemble,
         "report": lambda _: print(report.build(RES)),
     }[a.cmd](a)
 
