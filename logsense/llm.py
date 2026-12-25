@@ -101,7 +101,10 @@ def parse(msg) -> dict | None:
 
 
 def run_batch(sessions, model: str, out: Path, shots=None, poll: int = 60) -> Path:
-    """Submit, wait, collect. Resumable: sessions already in `out` are skipped."""
+    """Submit, wait, collect. Resumable: sessions already in `out` are skipped.
+
+    Requests the API did not complete (errored / expired / canceled) are not written to `out`, so the next run
+    sends them again instead of treating them as done and scoring them as "normal"."""
     from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
     from anthropic.types.messages.batch_create_params import Request
 
@@ -128,6 +131,7 @@ def run_batch(sessions, model: str, out: Path, shots=None, poll: int = 60) -> Pa
         if all(b.processing_status == "ended" for b in states):
             break
         time.sleep(poll)
+    not_completed = 0
     with out.open("a") as f:
         for bid in ids:
             for r in client.messages.batches.results(bid):
@@ -139,5 +143,11 @@ def run_batch(sessions, model: str, out: Path, shots=None, poll: int = 60) -> Pa
                         + "\n"
                     )
                 else:
-                    f.write(json.dumps({"id": s.id, "label": s.label, "verdict": None, "cost": 0.0}) + "\n")
+                    not_completed += 1
+    if not_completed:
+        print(
+            f"  WARNING: {not_completed} of {len(todo)} requests did not complete (errored/expired/canceled). "
+            f"They are NOT in {out.name}; run the same command again to retry them before reporting.",
+            flush=True,
+        )
     return out

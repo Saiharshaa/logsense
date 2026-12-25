@@ -166,7 +166,9 @@ def cmd_hybrid(a):
     verdict = {r["id"]: r for r in map(json.loads, out.open())}
     rows = []
     for i, s in enumerate(te):
-        v = verdict.get(s.id)
+        # Only sessions flagged in THIS run count: the results file can hold verdicts from an earlier run with a
+        # different flagged set (it is resumable), and those must not turn into predictions here.
+        v = verdict.get(s.id) if i in flagged_idx else None
         ok = bool(v and v["verdict"] and v["verdict"]["anomalous"])
         rows.append(
             {
@@ -175,7 +177,7 @@ def cmd_hybrid(a):
                 "score": float(scores[i]) * (1 + ok),
                 "pred": int(ok),
                 "cost": v["cost"] if v else 0.0,
-                "failed": bool(v and v["verdict"] is None),
+                "failed": i in flagged_idx and (v is None or v["verdict"] is None),
             }
         )
     evaluate.write_preds(RES / "pred" / a.system / f"LLM {tag}.jsonl", rows)
